@@ -69,7 +69,7 @@ import javax.swing.table.TableRowSorter;
 /**
  * High-performance Video Browser and Metadata Inspector.
  *
- * @author heteromorphic
+ * @author DoctorLestrange
  */
 public class VideoBrowser extends javax.swing.JFrame {
 
