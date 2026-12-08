@@ -194,4 +194,15 @@ public class VideoBrowserTestSuite {
         assertNull(model.getVideoAt(-1));
         assertNull(model.getVideoAt(2));
     }
+
+    @Test
+    void testBundledAppIconsAvailable() {
+        var windowIcons = VideoBrowser.loadWindowIconImages();
+        assertNotNull(windowIcons);
+        assertFalse(windowIcons.isEmpty(), "Window icon images should load from bundled SVG/PNG");
+
+        var taskbarIcon = VideoBrowser.loadTaskbarIconImage();
+        assertNotNull(taskbarIcon, "Taskbar icon image should render from bundled SVG/PNG");
+        assertTrue(taskbarIcon.getWidth(null) > 0 && taskbarIcon.getHeight(null) > 0);
+    }
 }

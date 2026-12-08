@@ -109,6 +109,7 @@ jobs:
             --app-version $version `
             --vendor "DoctorLestrange" `
             --description "High-performance Video Browser and Metadata Inspector" `
+            --icon assets\icons\video-browser.ico `
             --dest dist-out
 
           Compress-Archive -Path "dist-out\VideoBrowser" -DestinationPath "release-assets\VideoBrowser-$version-windows-x64.zip"
@@ -122,6 +123,7 @@ jobs:
             --app-version $version `
             --vendor "DoctorLestrange" `
             --description "High-performance Video Browser and Metadata Inspector" `
+            --icon assets\icons\video-browser.ico `
             --win-dir-chooser `
             --win-menu `
             --win-shortcut `
@@ -170,6 +172,7 @@ jobs:
             --app-version "$VERSION" \
             --vendor "DoctorLestrange" \
             --description "High-performance Video Browser and Metadata Inspector" \
+            --icon assets/icons/video-browser.png \
             --dest dist-out
 
           tar -czf "release-assets/VideoBrowser-${VERSION}-linux-x64.tar.gz" -C dist-out VideoBrowser
@@ -183,6 +186,7 @@ jobs:
             --app-version "$VERSION" \
             --vendor "DoctorLestrange" \
             --description "High-performance Video Browser and Metadata Inspector" \
+            --icon assets/icons/video-browser.png \
             --linux-shortcut \
             --linux-menu-group "AudioVideo;Video;Utility" \
             --dest release-assets

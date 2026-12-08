@@ -14,6 +14,7 @@ import com.formdev.flatlaf.FlatDarkLaf;
 import com.formdev.flatlaf.FlatIntelliJLaf;
 import com.formdev.flatlaf.FlatLaf;
 import com.formdev.flatlaf.FlatLightLaf;
+import com.formdev.flatlaf.extras.FlatSVGUtils;
 import com.formdev.flatlaf.themes.FlatMacDarkLaf;
 import com.formdev.flatlaf.themes.FlatMacLightLaf;
 import com.formdev.flatlaf.util.SystemFileChooser;
@@ -24,6 +25,8 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GraphicsEnvironment;
 import java.awt.HeadlessException;
+import java.awt.Image;
+import java.awt.Taskbar;
 import java.awt.Toolkit;
 import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.StringSelection;
@@ -35,6 +38,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.URI;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -54,6 +58,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.DefaultListModel;
+import javax.swing.ImageIcon;
 import javax.swing.JFrame;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
@@ -122,6 +127,7 @@ public class VideoBrowser extends javax.swing.JFrame {
      */
     public VideoBrowser() {
         initComponents();
+        initAppIcon();
         this.setMinimumSize(new Dimension(800, 500));
         logList.setModel(new DefaultListModel<>());
         setupTableContextMenu();
@@ -133,6 +139,64 @@ public class VideoBrowser extends javax.swing.JFrame {
         initTheme();
         isInitializingTheme = false;
         checkFFprobeAvailabilityAsync();
+    }
+
+    private void initAppIcon() {
+        List<Image> icons = loadWindowIconImages();
+        if (!icons.isEmpty()) {
+            setIconImages(icons);
+        }
+        try {
+            if (Taskbar.isTaskbarSupported()) {
+                Taskbar taskbar = Taskbar.getTaskbar();
+                if (taskbar.isSupported(Taskbar.Feature.ICON_IMAGE)) {
+                    Image taskbarIcon = loadTaskbarIconImage();
+                    if (taskbarIcon != null) {
+                        taskbar.setIconImage(taskbarIcon);
+                    }
+                }
+            }
+        } catch (UnsupportedOperationException | SecurityException ignored) {
+        }
+    }
+
+    static List<Image> loadWindowIconImages() {
+        try {
+            URL svgUrl = VideoBrowser.class.getResource("/icons/video-browser.svg");
+            if (svgUrl != null) {
+                List<Image> images = FlatSVGUtils.createWindowIconImages(svgUrl);
+                if (images != null && !images.isEmpty()) {
+                    return images;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            URL pngUrl = VideoBrowser.class.getResource("/icons/video-browser.png");
+            if (pngUrl != null) {
+                return List.of(new ImageIcon(pngUrl).getImage());
+            }
+        } catch (Exception ignored) {
+        }
+        return Collections.emptyList();
+    }
+
+    static Image loadTaskbarIconImage() {
+        try {
+            URL svgUrl = VideoBrowser.class.getResource("/icons/video-browser.svg");
+            if (svgUrl != null) {
+                return FlatSVGUtils.svg2image(svgUrl, 256, 256);
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            URL pngUrl = VideoBrowser.class.getResource("/icons/video-browser.png");
+            if (pngUrl != null) {
+                return new ImageIcon(pngUrl).getImage();
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     /**

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="video-browser.svg" alt="Video Browser Icon" width="112" height="112" />
+</p>
+
 # Video Browser
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-4E80EE?style=for-the-badge)](README.md)
@@ -92,16 +96,20 @@ Video Browser processes all common video container formats:
 VideoBrowser/
 ├── pom.xml                 # Maven build configuration
 ├── nbactions.xml           # NetBeans IDE execution setup
+├── video-browser.svg       # Application vector icon
 ├── VideoBrowser.cmd        # Windows launcher
 ├── VideoBrowser.command    # macOS launcher
 ├── VideoBrowser.sh         # Linux launcher
 ├── VideoBrowser.desktop    # Linux desktop menu entry
 ├── LICENSE                 # License terms
 ├── README.md               # Documentation & badges
+├── assets/icons/           # Platform installer icons (.ico, .png)
 └── src/
-    ├── main/java/com/dl/videobrowser/
-    │   ├── VideoBrowser.java       # Main application JFrame logic
-    │   └── VideoBrowser.form       # GUI form layout
+    ├── main/
+    │   ├── java/com/dl/videobrowser/
+    │   │   ├── VideoBrowser.java       # Main application JFrame logic
+    │   │   └── VideoBrowser.form       # GUI form layout
+    │   └── resources/icons/            # Bundled runtime SVG/PNG icons
     └── test/java/com/dl/videobrowser/
         └── VideoBrowserTestSuite.java  # Comprehensive test suite
 ```
