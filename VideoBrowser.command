@@ -2,9 +2,9 @@
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
 
-JAR_PATH="target/VideoBrowser-0.1.0.jar"
+JAR_PATH="target/VideoBrowser-0.1.1.jar"
 if [ ! -f "$JAR_PATH" ]; then
-    JAR_PATH="VideoBrowser-0.1.0.jar"
+    JAR_PATH="VideoBrowser-0.1.1.jar"
 fi
 
 if [ ! -f "$JAR_PATH" ]; then

@@ -16,6 +16,7 @@ import com.formdev.flatlaf.FlatLaf;
 import com.formdev.flatlaf.FlatLightLaf;
 import com.formdev.flatlaf.themes.FlatMacDarkLaf;
 import com.formdev.flatlaf.themes.FlatMacLightLaf;
+import com.formdev.flatlaf.util.SystemFileChooser;
 import com.formdev.flatlaf.util.SystemInfo;
 import java.awt.Component;
 import java.awt.Desktop;
@@ -53,7 +54,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.DefaultListModel;
-import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
@@ -445,9 +445,10 @@ public class VideoBrowser extends javax.swing.JFrame {
 
     private void browseButtonActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_browseButtonActionPerformed
         try {
-            JFileChooser folderChooser = new JFileChooser();
+            SystemFileChooser folderChooser = new SystemFileChooser();
+            folderChooser.setStateStoreID("browseDirectory");
             folderChooser.setDialogTitle("Select Video Directory");
-            folderChooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+            folderChooser.setFileSelectionMode(SystemFileChooser.DIRECTORIES_ONLY);
             String current = pathTF.getText().trim();
             if (!current.isEmpty()) {
                 File currentDir = new File(current);
@@ -456,11 +457,13 @@ public class VideoBrowser extends javax.swing.JFrame {
                 }
             }
             int result = folderChooser.showOpenDialog(this);
-            if (result == JFileChooser.APPROVE_OPTION) {
+            if (result == SystemFileChooser.APPROVE_OPTION) {
                 File file = folderChooser.getSelectedFile();
-                pathTF.setText(file.getAbsolutePath());
+                if (file != null) {
+                    pathTF.setText(file.getAbsolutePath());
+                }
             }
-        } catch (HeadlessException e) {
+        } catch (HeadlessException | IllegalStateException e) {
             showErrorMessage(e);
         }
     }//GEN-LAST:event_browseButtonActionPerformed
@@ -521,26 +524,36 @@ public class VideoBrowser extends javax.swing.JFrame {
             return;
         }
 
-        JFileChooser fileChooser = new JFileChooser();
+        SystemFileChooser fileChooser = new SystemFileChooser();
+        fileChooser.setStateStoreID("exportJson");
         fileChooser.setDialogTitle("Save Exported Data as JSON");
-
-        javax.swing.filechooser.FileNameExtensionFilter filter
-                = new javax.swing.filechooser.FileNameExtensionFilter("JSON Files (*.json)", "json");
-        fileChooser.setFileFilter(filter);
+        fileChooser.setFileFilter(new SystemFileChooser.FileNameExtensionFilter("JSON Files (*.json)", "json"));
         fileChooser.setAcceptAllFileFilterUsed(false);
-        fileChooser.setSelectedFile(new File("video_metadata_export.json"));
+        fileChooser.putPlatformProperty(SystemFileChooser.WINDOWS_DEFAULT_EXTENSION, "json");
+
+        File initialDir = fileChooser.getCurrentDirectory();
+        if (initialDir != null) {
+            fileChooser.setSelectedFile(new File(initialDir, "video_metadata_export.json"));
+        } else {
+            fileChooser.setSelectedFile(new File("video_metadata_export.json"));
+        }
 
         int userSelection = fileChooser.showSaveDialog(this);
 
-        if (userSelection == JFileChooser.APPROVE_OPTION) {
+        if (userSelection == SystemFileChooser.APPROVE_OPTION) {
             File fileToSave = fileChooser.getSelectedFile();
-
-            String filePath = fileToSave.getAbsolutePath();
-            if (!filePath.toLowerCase().endsWith(".json")) {
-                fileToSave = new File(filePath + ".json");
+            if (fileToSave == null) {
+                return;
             }
 
-            if (fileToSave.exists()) {
+            String filePath = fileToSave.getAbsolutePath();
+            boolean appendedExtension = false;
+            if (!filePath.toLowerCase(Locale.ROOT).endsWith(".json")) {
+                fileToSave = new File(filePath + ".json");
+                appendedExtension = true;
+            }
+
+            if (appendedExtension && fileToSave.exists()) {
                 int confirm = JOptionPane.showConfirmDialog(
                         this,
                         "The file '" + fileToSave.getName() + "' already exists.\nDo you want to overwrite it?",
@@ -575,12 +588,16 @@ public class VideoBrowser extends javax.swing.JFrame {
             return;
         }
         try {
-            JFileChooser fileChooser = new JFileChooser();
+            SystemFileChooser fileChooser = new SystemFileChooser();
+            fileChooser.setStateStoreID("loadJson");
             fileChooser.setDialogTitle("Load Video Metadata JSON");
-            fileChooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("JSON Files (*.json)", "json"));
+            fileChooser.setFileFilter(new SystemFileChooser.FileNameExtensionFilter("JSON Files (*.json)", "json"));
             int result = fileChooser.showOpenDialog(this);
-            if (result == JFileChooser.APPROVE_OPTION) {
+            if (result == SystemFileChooser.APPROVE_OPTION) {
                 File jsonFile = fileChooser.getSelectedFile();
+                if (jsonFile == null) {
+                    return;
+                }
                 List<VideoInfo> data = JSON_MAPPER.readValue(jsonFile, new TypeReference<List<VideoInfo>>() {
                 });
                 if (data != null) {
@@ -611,7 +628,7 @@ public class VideoBrowser extends javax.swing.JFrame {
                 populateTable();
                 log("Data from JSON loaded successfully (" + data.size() + " items).");
             }
-        } catch (HeadlessException | IOException e) {
+        } catch (HeadlessException | IllegalStateException | IOException e) {
             showErrorMessage(e);
         }
     }//GEN-LAST:event_loadMIActionPerformed

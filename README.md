@@ -50,12 +50,12 @@ mvn clean package -DskipTests
 
 The compiled standalone executable JAR will be located at:
 ```text
-target/VideoBrowser-0.1.0.jar
+target/VideoBrowser-0.1.1.jar
 ```
 
 To run manually from terminal:
 ```bash
-java -jar target/VideoBrowser-0.1.0.jar
+java -jar target/VideoBrowser-0.1.1.jar
 ```
 
 ---

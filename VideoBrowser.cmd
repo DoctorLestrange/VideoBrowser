@@ -2,8 +2,8 @@
 setlocal
 cd /d "%~dp0"
 
-set JAR_PATH=target\VideoBrowser-0.1.0.jar
-if not exist "%JAR_PATH%" set JAR_PATH=VideoBrowser-0.1.0.jar
+set JAR_PATH=target\VideoBrowser-0.1.1.jar
+if not exist "%JAR_PATH%" set JAR_PATH=VideoBrowser-0.1.1.jar
 
 if not exist "%JAR_PATH%" (
     echo [ERROR] Application JAR file not found.
