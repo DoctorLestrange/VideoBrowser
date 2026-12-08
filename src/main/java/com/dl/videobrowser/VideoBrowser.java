@@ -42,7 +42,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -76,8 +78,44 @@ public class VideoBrowser extends javax.swing.JFrame {
     private final List<VideoInfo> extractedVideoData = Collections.synchronizedList(new ArrayList<>());
     private String validFolderPath = "";
     private volatile boolean isExtracting = false;
-    private boolean isFFprobeAvailable = false;
-    private static String resolvedFFprobePath = "ffprobe";
+    private volatile boolean isFFprobeAvailable = false;
+    private static volatile String resolvedFFprobePath = "ffprobe";
+    private boolean isInitializingTheme = false;
+
+    private static final ObjectMapper JSON_MAPPER = createObjectMapper();
+
+    private static ObjectMapper createObjectMapper() {
+        ObjectMapper mapper = new ObjectMapper();
+        mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        mapper.configure(DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY, true);
+        return mapper;
+    }
+
+    /**
+     * TableModel that retains the backing VideoInfo list so row actions map
+     * directly to the exact item without filename ambiguity.
+     */
+    static class VideoTableModel extends DefaultTableModel {
+
+        private final List<VideoInfo> rows;
+
+        VideoTableModel(Object[][] data, Object[] columnNames, List<VideoInfo> rows) {
+            super(data, columnNames);
+            this.rows = rows != null ? rows : Collections.emptyList();
+        }
+
+        @Override
+        public boolean isCellEditable(int row, int column) {
+            return false;
+        }
+
+        VideoInfo getVideoAt(int modelRow) {
+            if (modelRow >= 0 && modelRow < rows.size()) {
+                return rows.get(modelRow);
+            }
+            return null;
+        }
+    }
 
     /**
      * Creates new form VideoBrowser
@@ -85,13 +123,16 @@ public class VideoBrowser extends javax.swing.JFrame {
     public VideoBrowser() {
         initComponents();
         this.setMinimumSize(new Dimension(800, 500));
+        logList.setModel(new DefaultListModel<>());
         setupTableContextMenu();
         setupLogContextMenu();
         setupCustomShortcuts();
         setupSearchListener();
+        isInitializingTheme = true;
         populateThemeCB();
         initTheme();
-        checkFFprobeAvailability();
+        isInitializingTheme = false;
+        checkFFprobeAvailabilityAsync();
     }
 
     /**
@@ -425,6 +466,9 @@ public class VideoBrowser extends javax.swing.JFrame {
     }//GEN-LAST:event_browseButtonActionPerformed
 
     private void themeCBActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_themeCBActionPerformed
+        if (isInitializingTheme) {
+            return;
+        }
         String selected = (String) themeCB.getSelectedItem();
         if (selected == null) {
             return;
@@ -526,6 +570,10 @@ public class VideoBrowser extends javax.swing.JFrame {
     }//GEN-LAST:event_clearSearchButtonActionPerformed
 
     private void loadMIActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_loadMIActionPerformed
+        if (isExtracting) {
+            log("Cannot load JSON while extraction is in progress.");
+            return;
+        }
         try {
             JFileChooser fileChooser = new JFileChooser();
             fileChooser.setDialogTitle("Load Video Metadata JSON");
@@ -533,12 +581,11 @@ public class VideoBrowser extends javax.swing.JFrame {
             int result = fileChooser.showOpenDialog(this);
             if (result == JFileChooser.APPROVE_OPTION) {
                 File jsonFile = fileChooser.getSelectedFile();
-                ObjectMapper mapper = new ObjectMapper();
-                mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-                mapper.configure(DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY, true);
-
-                List<VideoInfo> data = mapper.readValue(jsonFile, new TypeReference<List<VideoInfo>>() {
+                List<VideoInfo> data = JSON_MAPPER.readValue(jsonFile, new TypeReference<List<VideoInfo>>() {
                 });
+                if (data != null) {
+                    data.removeIf(Objects::isNull);
+                }
                 if (data == null || data.isEmpty()) {
                     JOptionPane.showMessageDialog(this, "The selected JSON file contains no video records.", "Empty Dataset", JOptionPane.WARNING_MESSAGE);
                     return;
@@ -549,6 +596,7 @@ public class VideoBrowser extends javax.swing.JFrame {
                     extractedVideoData.addAll(data);
                 }
 
+                validFolderPath = "";
                 for (VideoInfo info : data) {
                     if (info.filePath != null && !info.filePath.isEmpty()) {
                         File parentFile = new File(info.filePath).getParentFile();
@@ -573,6 +621,10 @@ public class VideoBrowser extends javax.swing.JFrame {
     }//GEN-LAST:event_resetFiltersButtonActionPerformed
 
     private void clearTableButtonActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_clearTableButtonActionPerformed
+        if (isExtracting) {
+            log("Cannot clear table while extraction is in progress.");
+            return;
+        }
         synchronized (extractedVideoData) {
             extractedVideoData.clear();
         }
@@ -581,6 +633,7 @@ public class VideoBrowser extends javax.swing.JFrame {
         progressBar.setValue(0);
         progressBar.setStringPainted(false);
         resetFilters();
+        mainTable.setRowSorter(null);
         mainTable.setModel(new DefaultTableModel());
         log("Table & data cleared.");
     }//GEN-LAST:event_clearTableButtonActionPerformed
@@ -613,11 +666,9 @@ public class VideoBrowser extends javax.swing.JFrame {
             snapshot = new ArrayList<>(extractedVideoData);
         }
 
-        ObjectMapper mapper = new ObjectMapper();
-
         new Thread(() -> {
             try {
-                mapper.writerWithDefaultPrettyPrinter().writeValue(file, snapshot);
+                JSON_MAPPER.writerWithDefaultPrettyPrinter().writeValue(file, snapshot);
 
                 SwingUtilities.invokeLater(() -> {
                     log("Data successfully exported to: " + file.getAbsolutePath());
@@ -635,6 +686,7 @@ public class VideoBrowser extends javax.swing.JFrame {
 
     private void populateTable() {
         if (extractedVideoData.isEmpty()) {
+            mainTable.setRowSorter(null);
             mainTable.setModel(new DefaultTableModel());
             return;
         }
@@ -672,7 +724,7 @@ public class VideoBrowser extends javax.swing.JFrame {
     }
 
     private void filter() {
-        if (mainTable.getRowSorter() == null) {
+        if (!(mainTable.getRowSorter() instanceof TableRowSorter<?>)) {
             return;
         }
         @SuppressWarnings("unchecked")
@@ -800,8 +852,8 @@ public class VideoBrowser extends javax.swing.JFrame {
                 data[i][colIndex++] = formatDuration(info.durationSeconds);
             }
             if (showSize) {
-                long sizeInKB = info.fileSize / 1024;
-                data[i][colIndex++] = String.format("%,d KB", sizeInKB);
+                long sizeInKB = Math.max(0L, info.fileSize) / 1024L;
+                data[i][colIndex++] = String.format(Locale.US, "%,d KB", sizeInKB);
             }
             if (showCodec) {
                 data[i][colIndex++] = info.videoCodec != null ? info.videoCodec : "Unknown";
@@ -810,21 +862,17 @@ public class VideoBrowser extends javax.swing.JFrame {
                 data[i][colIndex++] = info.resolution != null ? info.resolution : "N/A";
             }
             if (showBitrate) {
-                data[i][colIndex++] = String.format("%,d kbps", info.bitRate / 1000);
+                long kbps = Math.max(0L, info.bitRate) / 1000L;
+                data[i][colIndex++] = String.format(Locale.US, "%,d kbps", kbps);
             }
         }
 
         String[] columnsArray = columnNames.toArray(String[]::new);
 
-        return new DefaultTableModel(data, columnsArray) {
-            @Override
-            public boolean isCellEditable(int row, int column) {
-                return false;
-            }
-        };
+        return new VideoTableModel(data, columnsArray, sortedList);
     }
 
-    private long parseDurationToSeconds(Object obj) {
+    static long parseDurationToSeconds(Object obj) {
         if (obj == null) {
             return 0;
         }
@@ -835,14 +883,16 @@ public class VideoBrowser extends javax.swing.JFrame {
                 long h = Long.parseLong(parts[0]);
                 long m = Long.parseLong(parts[1]);
                 long sec = Long.parseLong(parts[2]);
-                return h * 3600 + m * 60 + sec;
+                if (h >= 0 && m >= 0 && sec >= 0) {
+                    return h * 3600 + m * 60 + sec;
+                }
             } catch (NumberFormatException ignored) {
             }
         }
         return 0;
     }
 
-    private long parseSizeStringToKb(Object obj) {
+    static long parseSizeStringToKb(Object obj) {
         if (obj == null) {
             return 0;
         }
@@ -857,7 +907,7 @@ public class VideoBrowser extends javax.swing.JFrame {
         }
     }
 
-    private long parseBitrateStringToKbps(Object obj) {
+    static long parseBitrateStringToKbps(Object obj) {
         if (obj == null) {
             return 0;
         }
@@ -872,29 +922,38 @@ public class VideoBrowser extends javax.swing.JFrame {
         }
     }
 
-    private long calculatePixels(String res) {
-        if (res == null || !res.contains("x")) {
+    static long calculatePixels(String res) {
+        if (res == null) {
+            return 0;
+        }
+        String lower = res.trim().toLowerCase(Locale.ROOT);
+        if (!lower.contains("x")) {
             return 0;
         }
         try {
-            String[] parts = res.trim().split("x");
+            String[] parts = lower.split("x");
             if (parts.length == 2) {
-                long w = Long.parseLong(parts[0]);
-                long h = Long.parseLong(parts[1]);
-                return w * h;
+                long w = Long.parseLong(parts[0].trim());
+                long h = Long.parseLong(parts[1].trim());
+                if (w > 0 && h > 0) {
+                    return w * h;
+                }
             }
         } catch (NumberFormatException ignored) {
         }
         return 0;
     }
 
-    private String formatDuration(double totalSeconds) {
+    static String formatDuration(double totalSeconds) {
+        if (Double.isNaN(totalSeconds) || Double.isInfinite(totalSeconds) || totalSeconds < 0) {
+            totalSeconds = 0.0;
+        }
         long sec = Math.round(totalSeconds);
         long hours = sec / 3600;
         long remainder = sec % 3600;
         long minutes = remainder / 60;
         long seconds = remainder % 60;
-        return String.format("%02d:%02d:%02d", hours, minutes, seconds);
+        return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds);
     }
 
     /**
@@ -920,7 +979,7 @@ public class VideoBrowser extends javax.swing.JFrame {
         }
         final String cleanPath = trimmed;
 
-        if (!isFFprobeAvailable) {
+        if (!isFFprobeAvailable && !detectFFprobe()) {
             promptFFprobeDownload();
             return;
         }
@@ -930,6 +989,8 @@ public class VideoBrowser extends javax.swing.JFrame {
         loadButton.setEnabled(false);
         pathTF.setEnabled(false);
         browseButton.setEnabled(false);
+        loadMI.setEnabled(false);
+        clearTableButton.setEnabled(false);
         progressBar.setVisible(true);
         progressBar.setIndeterminate(true);
         progressBar.setStringPainted(true);
@@ -965,7 +1026,15 @@ public class VideoBrowser extends javax.swing.JFrame {
                     return f.isFile() && !f.isHidden();
                 });
 
-                if (videoFiles == null || videoFiles.length == 0) {
+                if (videoFiles == null) {
+                    SwingUtilities.invokeLater(() -> {
+                        JOptionPane.showMessageDialog(this, "Could not read the specified directory. Please check folder permissions:\n" + folder.getAbsolutePath(), "Directory Access Error", JOptionPane.ERROR_MESSAGE);
+                        log("Error: Could not list files in: " + folder.getAbsolutePath());
+                    });
+                    return;
+                }
+
+                if (videoFiles.length == 0) {
                     SwingUtilities.invokeLater(() -> {
                         JOptionPane.showMessageDialog(this, "No video files found in the specified directory.", "No Videos Found", JOptionPane.INFORMATION_MESSAGE);
                         log("No video files found in: " + folder.getAbsolutePath());
@@ -992,28 +1061,31 @@ public class VideoBrowser extends javax.swing.JFrame {
                 List<VideoInfo> extractedLocal = Collections.synchronizedList(new ArrayList<>());
                 AtomicInteger completedCount = new AtomicInteger(0);
 
-                List<Future<?>> tasks = new ArrayList<>();
-                for (File file : videoFiles) {
-                    tasks.add(extractionPool.submit(() -> {
-                        VideoInfo info = extractSingleVideo(file);
-                        if (info != null) {
-                            extractedLocal.add(info);
-                        }
-                        int current = completedCount.incrementAndGet();
-                        SwingUtilities.invokeLater(() -> {
-                            progressBar.setValue(current);
-                            progressBar.setString(current + " / " + totalFiles);
-                        });
-                    }));
-                }
-
-                for (Future<?> task : tasks) {
-                    try {
-                        task.get();
-                    } catch (Exception ignored) {
+                try {
+                    List<Future<?>> tasks = new ArrayList<>();
+                    for (File file : videoFiles) {
+                        tasks.add(extractionPool.submit(() -> {
+                            VideoInfo info = extractSingleVideo(file);
+                            if (info != null) {
+                                extractedLocal.add(info);
+                            }
+                            int current = completedCount.incrementAndGet();
+                            SwingUtilities.invokeLater(() -> {
+                                progressBar.setValue(current);
+                                progressBar.setString(current + " / " + totalFiles);
+                            });
+                        }));
                     }
+
+                    for (Future<?> task : tasks) {
+                        try {
+                            task.get();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                } finally {
+                    extractionPool.shutdownNow();
                 }
-                extractionPool.shutdown();
 
                 // Sort extracted results in consistent filename order
                 synchronized (extractedLocal) {
@@ -1040,6 +1112,8 @@ public class VideoBrowser extends javax.swing.JFrame {
                     loadButton.setEnabled(true);
                     pathTF.setEnabled(true);
                     browseButton.setEnabled(true);
+                    loadMI.setEnabled(true);
+                    clearTableButton.setEnabled(true);
                     progressBar.setIndeterminate(false);
                     progressBar.setStringPainted(false);
                 });
@@ -1072,6 +1146,7 @@ public class VideoBrowser extends javax.swing.JFrame {
         info.filePath = file.getAbsolutePath();
         info.fileSize = file.length();
 
+        Process process = null;
         try {
             ProcessBuilder pb = new ProcessBuilder(
                     resolvedFFprobePath,
@@ -1084,9 +1159,10 @@ public class VideoBrowser extends javax.swing.JFrame {
             );
             pb.redirectError(ProcessBuilder.Redirect.DISCARD);
 
-            Process process = pb.start();
+            process = pb.start();
 
             byte[] jsonBytes = null;
+            final Process procRef = process;
             try (var in = process.getInputStream()) {
                 Future<byte[]> readFuture = CompletableFuture.supplyAsync(() -> {
                     try {
@@ -1098,9 +1174,9 @@ public class VideoBrowser extends javax.swing.JFrame {
 
                 try {
                     jsonBytes = readFuture.get(timeoutSeconds, TimeUnit.SECONDS);
-                    process.waitFor(2, TimeUnit.SECONDS);
+                    procRef.waitFor(2, TimeUnit.SECONDS);
                 } catch (TimeoutException te) {
-                    process.destroyForcibly();
+                    procRef.destroyForcibly();
                     readFuture.cancel(true);
                     log("Extraction timed out for: " + file.getName() + " (retrying or slow disk)");
                     return null;
@@ -1108,27 +1184,30 @@ public class VideoBrowser extends javax.swing.JFrame {
             }
 
             if (jsonBytes != null && jsonBytes.length > 0) {
-                ObjectMapper mapper = new ObjectMapper();
-                mapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-                JsonNode rootNode = mapper.readTree(jsonBytes);
+                JsonNode rootNode = JSON_MAPPER.readTree(jsonBytes);
 
                 JsonNode formatNode = rootNode.path("format");
                 if (!formatNode.isMissingNode()) {
-                    info.durationSeconds = formatNode.path("duration").asDouble(0.0);
-                    info.bitRate = formatNode.path("bit_rate").asLong(0);
+                    double dur = formatNode.path("duration").asDouble(0.0);
+                    info.durationSeconds = (Double.isFinite(dur) && dur > 0.0) ? dur : 0.0;
+                    long br = formatNode.path("bit_rate").asLong(0);
+                    info.bitRate = Math.max(0L, br);
                 }
 
                 JsonNode streamsNode = rootNode.path("streams");
-                if (streamsNode.isArray() && streamsNode.size() > 0) {
+                if (streamsNode.isArray() && !streamsNode.isEmpty()) {
                     JsonNode videoStream = streamsNode.get(0);
                     int width = videoStream.path("width").asInt(0);
                     int height = videoStream.path("height").asInt(0);
                     if (width > 0 && height > 0) {
                         info.resolution = width + "x" + height;
                     }
-                    String codec = videoStream.path("codec_name").asText("");
-                    if (!codec.isEmpty()) {
-                        info.videoCodec = codec;
+                    JsonNode codecNode = videoStream.path("codec_name");
+                    if (codecNode.isTextual()) {
+                        String codec = codecNode.textValue();
+                        if (!codec.isEmpty()) {
+                            info.videoCodec = codec;
+                        }
                     }
                     long streamBitrate = videoStream.path("bit_rate").asLong(0);
                     if (streamBitrate > 0) {
@@ -1137,8 +1216,11 @@ public class VideoBrowser extends javax.swing.JFrame {
                 }
 
                 // Fallback: check stream duration if container duration is missing
-                if (info.durationSeconds == 0.0 && streamsNode.isArray() && streamsNode.size() > 0) {
-                    info.durationSeconds = streamsNode.get(0).path("duration").asDouble(0.0);
+                if (info.durationSeconds == 0.0 && streamsNode.isArray() && !streamsNode.isEmpty()) {
+                    double streamDur = streamsNode.get(0).path("duration").asDouble(0.0);
+                    if (Double.isFinite(streamDur) && streamDur > 0.0) {
+                        info.durationSeconds = streamDur;
+                    }
                 }
 
                 // Estimate overall bitrate if container/stream didn't provide one
@@ -1150,6 +1232,10 @@ public class VideoBrowser extends javax.swing.JFrame {
         } catch (Exception e) {
             log("Failed to extract info for: " + file.getName() + " (" + e.getMessage() + ")");
             return null;
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly();
+            }
         }
     }
 
@@ -1211,7 +1297,10 @@ public class VideoBrowser extends javax.swing.JFrame {
     }
 
     private void showErrorMessage(Exception e) {
-        JOptionPane.showMessageDialog(this, e.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+        String msg = (e != null && e.getMessage() != null && !e.getMessage().isBlank())
+                ? e.getMessage()
+                : (e != null ? e.getClass().getSimpleName() : "An unexpected error occurred.");
+        JOptionPane.showMessageDialog(this, msg, "Error", JOptionPane.ERROR_MESSAGE);
     }
 
     private void log(String message) {
@@ -1247,8 +1336,24 @@ public class VideoBrowser extends javax.swing.JFrame {
 
     private void copyToClipboard(String text) {
         StringSelection selection = new StringSelection(text);
-        Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-        clipboard.setContents(selection, null);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
+                clipboard.setContents(selection, null);
+                return;
+            } catch (IllegalStateException ex) {
+                if (attempt == 1) {
+                    log("Failed to access system clipboard: " + ex.getMessage());
+                    return;
+                }
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
     }
 
     private String getDateTime() {
@@ -1263,7 +1368,7 @@ public class VideoBrowser extends javax.swing.JFrame {
         }
         synchronized (extractedVideoData) {
             for (VideoInfo info : extractedVideoData) {
-                if (fileName.equals(info.fileName)) {
+                if (Objects.equals(fileName, info.fileName)) {
                     if (info.filePath != null && !info.filePath.isEmpty() && new File(info.filePath).exists()) {
                         return info.filePath;
                     }
@@ -1279,13 +1384,30 @@ public class VideoBrowser extends javax.swing.JFrame {
         return null;
     }
 
+    private String resolveVideoFilePath(VideoInfo info) {
+        if (info == null) {
+            return null;
+        }
+        if (info.filePath != null && !info.filePath.isEmpty()) {
+            File direct = new File(info.filePath);
+            if (direct.exists()) {
+                return direct.getAbsolutePath();
+            }
+        }
+        return resolveFilePath(info.fileName);
+    }
+
     private void copySelectedFileNameWithoutExtension() {
         int[] selectedRows = mainTable.getSelectedRows();
-        if (selectedRows.length > 0) {
+        TableModel model = mainTable.getModel();
+        if (selectedRows.length > 0 && model.getColumnCount() > 0) {
             List<String> names = new ArrayList<>();
             for (int viewRow : selectedRows) {
                 int modelRow = mainTable.convertRowIndexToModel(viewRow);
-                Object value = mainTable.getModel().getValueAt(modelRow, 0);
+                if (modelRow < 0 || modelRow >= model.getRowCount()) {
+                    continue;
+                }
+                Object value = model.getValueAt(modelRow, 0);
                 if (value != null) {
                     String fullFileName = value.toString();
                     String result = fullFileName;
@@ -1306,11 +1428,15 @@ public class VideoBrowser extends javax.swing.JFrame {
 
     private void copySelectedFileNameWithExtension() {
         int[] selectedRows = mainTable.getSelectedRows();
-        if (selectedRows.length > 0) {
+        TableModel model = mainTable.getModel();
+        if (selectedRows.length > 0 && model.getColumnCount() > 0) {
             List<String> names = new ArrayList<>();
             for (int viewRow : selectedRows) {
                 int modelRow = mainTable.convertRowIndexToModel(viewRow);
-                Object value = mainTable.getModel().getValueAt(modelRow, 0);
+                if (modelRow < 0 || modelRow >= model.getRowCount()) {
+                    continue;
+                }
+                Object value = model.getValueAt(modelRow, 0);
                 if (value != null) {
                     names.add(value.toString());
                 }
@@ -1327,10 +1453,16 @@ public class VideoBrowser extends javax.swing.JFrame {
         int[] selectedRows = mainTable.getSelectedRows();
         if (selectedRows.length > 0) {
             List<String> paths = new ArrayList<>();
+            TableModel model = mainTable.getModel();
             for (int viewRow : selectedRows) {
                 int modelRow = mainTable.convertRowIndexToModel(viewRow);
-                String fileName = (String) mainTable.getModel().getValueAt(modelRow, 0);
-                String fullPath = resolveFilePath(fileName);
+                String fullPath = null;
+                if (model instanceof VideoTableModel vtm) {
+                    fullPath = resolveVideoFilePath(vtm.getVideoAt(modelRow));
+                } else {
+                    String fileName = Objects.toString(model.getValueAt(modelRow, 0), "");
+                    fullPath = resolveFilePath(fileName);
+                }
                 if (fullPath != null) {
                     paths.add(fullPath);
                 }
@@ -1353,22 +1485,32 @@ public class VideoBrowser extends javax.swing.JFrame {
         }
 
         List<VideoInfo> selectedData = new ArrayList<>();
-        synchronized (extractedVideoData) {
+        TableModel model = mainTable.getModel();
+        if (model instanceof VideoTableModel vtm) {
             for (int row : selectedRows) {
                 int modelRow = mainTable.convertRowIndexToModel(row);
-                String fileName = (String) mainTable.getModel().getValueAt(modelRow, 0);
-                for (VideoInfo info : extractedVideoData) {
-                    if (info.fileName.equals(fileName)) {
-                        selectedData.add(info);
-                        break;
+                VideoInfo info = vtm.getVideoAt(modelRow);
+                if (info != null) {
+                    selectedData.add(info);
+                }
+            }
+        } else {
+            synchronized (extractedVideoData) {
+                for (int row : selectedRows) {
+                    int modelRow = mainTable.convertRowIndexToModel(row);
+                    String fileName = Objects.toString(model.getValueAt(modelRow, 0), "");
+                    for (VideoInfo info : extractedVideoData) {
+                        if (Objects.equals(info.fileName, fileName)) {
+                            selectedData.add(info);
+                            break;
+                        }
                     }
                 }
             }
         }
 
         try {
-            ObjectMapper mapper = new ObjectMapper();
-            String json = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(selectedData);
+            String json = JSON_MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(selectedData);
             copyToClipboard(json);
             log("Copied JSON data for " + selectedData.size() + " item(s).");
         } catch (JsonProcessingException ex) {
@@ -1433,7 +1575,10 @@ public class VideoBrowser extends javax.swing.JFrame {
             @Override
             public void mouseClicked(java.awt.event.MouseEvent e) {
                 if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) {
-                    openSelectedFile();
+                    int row = mainTable.rowAtPoint(e.getPoint());
+                    if (row != -1) {
+                        openSelectedFile();
+                    }
                 }
             }
 
@@ -1512,9 +1657,21 @@ public class VideoBrowser extends javax.swing.JFrame {
         if (selectedRow == -1) {
             return;
         }
+        TableModel model = mainTable.getModel();
+        if (model.getColumnCount() == 0) {
+            return;
+        }
         int modelRow = mainTable.convertRowIndexToModel(selectedRow);
-        String fileName = (String) mainTable.getModel().getValueAt(modelRow, 0);
-        String fullPath = resolveFilePath(fileName);
+        if (modelRow < 0 || modelRow >= model.getRowCount()) {
+            return;
+        }
+        String fileName = Objects.toString(model.getValueAt(modelRow, 0), "");
+        String fullPath;
+        if (model instanceof VideoTableModel vtm) {
+            fullPath = resolveVideoFilePath(vtm.getVideoAt(modelRow));
+        } else {
+            fullPath = resolveFilePath(fileName);
+        }
 
         if (fullPath == null || fullPath.isEmpty()) {
             log("Error: Cannot open file - path is unknown (data may have been loaded from JSON).");
@@ -1536,6 +1693,9 @@ public class VideoBrowser extends javax.swing.JFrame {
             } else if (SystemInfo.isLinux) {
                 new ProcessBuilder("xdg-open", file.getAbsolutePath()).start();
                 log("Opening file with xdg-open: " + fileName);
+            } else if (SystemInfo.isMacOS) {
+                new ProcessBuilder("open", file.getAbsolutePath()).start();
+                log("Opening file with open: " + fileName);
             } else {
                 throw new UnsupportedOperationException("Desktop open action is not supported on this platform.");
             }
@@ -1546,37 +1706,78 @@ public class VideoBrowser extends javax.swing.JFrame {
     }
 
     /**
-     * Checks if ffprobe is accessible via system PATH and caches the resolved path.
+     * Checks if ffprobe is accessible asynchronously so startup never blocks the EDT.
      */
-    private void checkFFprobeAvailability() {
-        try {
-            if (SystemInfo.isWindows) {
-                try {
-                    Process whereProc = new ProcessBuilder("where", "ffprobe").start();
-                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(whereProc.getInputStream(), StandardCharsets.UTF_8))) {
-                        String line = reader.readLine();
-                        if (line != null && !line.trim().isEmpty() && new File(line.trim()).exists()) {
-                            resolvedFFprobePath = line.trim();
-                        }
+    private void checkFFprobeAvailabilityAsync() {
+        Thread checkThread = new Thread(() -> {
+            boolean available = detectFFprobe();
+            if (!available) {
+                log("Notice: FFprobe was not found on system PATH. JSON viewer mode active.");
+                SwingUtilities.invokeLater(() -> {
+                    if (isDisplayable() && isVisible()) {
+                        promptFFprobeDownload();
                     }
-                    whereProc.waitFor(2, TimeUnit.SECONDS);
-                } catch (Exception ignored) {
+                });
+            }
+        }, "FFprobeAvailabilityCheck");
+        checkThread.setDaemon(true);
+        checkThread.start();
+    }
+
+    /**
+     * Checks if ffprobe is accessible via system PATH or common install locations
+     * and caches the resolved path.
+     */
+    private boolean detectFFprobe() {
+        List<String> candidates = new ArrayList<>();
+        if (SystemInfo.isWindows) {
+            try {
+                Process whereProc = new ProcessBuilder("where", "ffprobe")
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start();
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(whereProc.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line = reader.readLine();
+                    if (line != null && !line.trim().isEmpty() && new File(line.trim()).exists()) {
+                        candidates.add(line.trim());
+                    }
+                }
+                whereProc.waitFor(2, TimeUnit.SECONDS);
+                if (whereProc.isAlive()) {
+                    whereProc.destroyForcibly();
+                }
+            } catch (Exception ignored) {
+            }
+            candidates.add("ffprobe");
+        } else {
+            candidates.add("ffprobe");
+            candidates.add("/opt/homebrew/bin/ffprobe");
+            candidates.add("/usr/local/bin/ffprobe");
+            candidates.add("/usr/bin/ffprobe");
+        }
+
+        for (String candidate : candidates) {
+            Process process = null;
+            try {
+                process = new ProcessBuilder(candidate, "-version")
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start();
+                boolean finished = process.waitFor(3, TimeUnit.SECONDS);
+                if (finished && process.exitValue() == 0) {
+                    resolvedFFprobePath = candidate;
+                    isFFprobeAvailable = true;
+                    return true;
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (process != null && process.isAlive()) {
+                    process.destroyForcibly();
                 }
             }
-
-            Process process = new ProcessBuilder(resolvedFFprobePath, "-version").start();
-            boolean finished = process.waitFor(3, TimeUnit.SECONDS);
-            if (finished && process.exitValue() == 0) {
-                isFFprobeAvailable = true;
-                return;
-            }
-        } catch (Exception ignored) {
         }
 
         isFFprobeAvailable = false;
-        log("Notice: FFprobe was not found on system PATH. JSON viewer mode active.");
-
-        SwingUtilities.invokeLater(this::promptFFprobeDownload);
+        return false;
     }
 
     private void promptFFprobeDownload() {
@@ -1604,20 +1805,23 @@ public class VideoBrowser extends javax.swing.JFrame {
         }
     }
 
-    private static void modifyCloseOperation(JFrame comp) {
+    private static void modifyCloseOperation(VideoBrowser comp) {
         WindowListener exitListener = new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent e) {
-                closeWithConfirmation(comp);
+                comp.closeWithConfirmation(comp);
             }
         };
         comp.addWindowListener(exitListener);
     }
 
-    private static void closeWithConfirmation(Component comp) {
+    private void closeWithConfirmation(Component comp) {
+        String message = isExtracting
+                ? "Video extraction is currently in progress. Are you sure you want to exit Video Browser?"
+                : "Are you sure you want to exit Video Browser?";
         int choice = JOptionPane.showConfirmDialog(
                 comp,
-                "Are you sure you want to exit Video Browser?",
+                message,
                 "Exit Confirmation",
                 JOptionPane.YES_NO_OPTION,
                 JOptionPane.QUESTION_MESSAGE

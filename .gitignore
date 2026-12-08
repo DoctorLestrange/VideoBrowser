@@ -1,0 +1,10 @@
+# Maven build outputs
+target/
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.idea/
+*.iml
